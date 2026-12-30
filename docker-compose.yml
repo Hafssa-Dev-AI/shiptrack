@@ -25,3 +25,47 @@ services:
       - |
         K="/opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists"
         $$K --topic ais.positions --partitions 3 && $$K --topic ais.dlq --partitions 1
+  minio:  # Service de stockage S3 avec Silo
+    image: pgsty/silo:RELEASE.2026-11-12T00-00-00Z  # Image Silo
+    command: server /data --console-address ":9001"  # Démarrer le serveur
+    environment:
+      MINIO_ROOT_USER: ${S3_USER}  # Identifiant S3
+      MINIO_ROOT_PASSWORD: ${S3_PASSWORD}  # Mot de passe S3
+    ports:
+      - "9000:9000"  # Port de l'API S3
+      - "9001:9001"  # Interface web
+    volumes:
+      - "s3data:/data"  # Stockage persistant
+
+  postgres:  # Base de données des résultats
+    image: postgres:17  # Version PostgreSQL
+    environment:
+      POSTGRES_DB: shiptrack  # Nom de la base
+      POSTGRES_USER: shiptrack  # Utilisateur
+      POSTGRES_PASSWORD: ${PG_PASSWORD}  # Mot de passe
+    ports:
+      - "5432:5432"  # Port PostgreSQL
+    volumes:
+      - "pgdata:/var/lib/postgresql/data"  # Données persistantes
+
+  spark:  # Moteur de traitement Big Data
+    image: apache/spark:3.5.7-python3  # Image Spark avec Python
+    depends_on:
+      - kafka  # Attendre Kafka
+      - minio  # Attendre Silo
+      - postgres  # Attendre PostgreSQL
+    environment:
+      S3_USER: ${S3_USER}  # Identifiant S3
+      S3_PASSWORD: ${S3_PASSWORD}  # Mot de passe S3
+      PG_PASSWORD: ${PG_PASSWORD}  # Mot de passe PostgreSQL
+    volumes:
+      - "./spark:/opt/app"  # Dossier de notre code Spark
+    command: >
+      /opt/spark/bin/spark-submit
+      --conf spark.jars.ivy=/tmp/.ivy2
+      --packages org.apache.spark:spark-sql-kafka-0-10_2.12:3.5.7,org.apache.hadoop:hadoop-aws:3.3.4,org.postgresql:postgresql:42.7.4
+      /opt/app/job.py
+
+volumes:  # Volumes persistants Docker
+  s3data:  # Volume de stockage S3
+  pgdata:  # Volume de PostgreSQL
